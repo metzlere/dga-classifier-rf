@@ -1,0 +1,25 @@
+data:
+  benign_path: "data/benign_domains.csv"
+  dga_path: "data/dga_domains.csv"
+  test_size: 0.2
+  random_state: 42
+
+features:
+  # Path to dictionary file for word segmentation features
+  dictionary_path: "data/english_words.txt"
+  # Minimum word length to count during segmentation
+  min_word_length: 3
+  # N-gram size for transition probability features
+  ngram_size: 2
+
+model:
+  n_estimators: 500
+  max_depth: 20
+  min_samples_split: 5
+  min_samples_leaf: 2
+  class_weight: "balanced"
+  random_state: 42
+
+output:
+  model_path: "models/rf_dga_classifier.joblib"
+  metrics_path: "models/metrics.json"

@@ -54,7 +54,7 @@ This repo expects two CSV files in `data/`:
 | `benign_domains.csv` | `domain` | Benign domains (e.g., from [Tranco](https://tranco-list.eu/) or Majestic Million) |
 | `dga_domains.csv` | `domain`, `family` | DGA domains with family labels (e.g., from [DGArchive](https://dgarchive.caad.fkie.fraunhofer.de/) or [Bambenek](https://osint.bambenekconsulting.com/feeds/)) |
 
-Optionally place an `english_words.txt` file in `data/` for the dictionary coverage feature. If absent, the pipeline falls back to [wordninja](https://github.com/keredson/wordninja)'s built-in vocabulary.
+Optionally place an `english_words.txt` file in `data/` for the dictionary coverage feature. If absent, the pipeline falls back to [wordsegment](https://github.com/grantjenks/python-wordsegment)'s built-in vocabulary.
 
 > Data files are not included in this repository. See the sources above for publicly available DGA feeds.
 
@@ -103,6 +103,6 @@ model:
 ## Key Design Decisions
 
 - **Random Forest over deep learning** — Interpretable feature importances, fast training, no GPU requirement, and competitive accuracy with well-engineered features. For a production system handling billions of queries, a gradient-boosted model or neural approach might edge ahead, but RF is a strong baseline that's easy to inspect and debug.
-- **wordninja for segmentation** — Uses dynamic programming against a unigram language model to split concatenated words. This is the backbone of the dictionary-coverage feature that separates concat-DGAs from benign domains.
+- **wordsegment for segmentation** — Uses dynamic programming against a unigram language model to split concatenated words. This is the backbone of the dictionary-coverage feature that separates concat-DGAs from benign domains.
 - **Per-family evaluation** — Aggregate metrics hide the problem. A model with 99% accuracy can still miss 40% of suppobox domains. The per-family breakdown in `evaluate_by_family()` is the real scorecard.
 - **Balanced class weights** — DGA datasets are often imbalanced. The `balanced` setting adjusts weights inversely proportional to class frequency.

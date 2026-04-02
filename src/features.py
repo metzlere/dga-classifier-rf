@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import wordninja
+import wordsegment
 
 from src.config import PROJECT_ROOT, load_config
 
@@ -66,7 +66,7 @@ def _load_dictionary(config: dict) -> set[str]:
     """
     Load a set of lowercase English words for segmentation features.
 
-    Falls back to wordninja's built-in vocabulary if the file doesn't exist.
+    Falls back to wordsegment's built-in vocabulary if the file doesn't exist.
     """
     dict_path = PROJECT_ROOT / config["features"]["dictionary_path"]
     if dict_path.exists():
@@ -78,8 +78,9 @@ def _load_dictionary(config: dict) -> set[str]:
                     words.add(w)
         return words
 
-    # Fallback: use wordninja's internal word list
-    return set(wordninja.DEFAULT_LANGUAGE_MODEL._wordcost.keys())
+    # Fallback: use wordsegment's internal word list
+    wordsegment.load()
+    return set(wordsegment.UNIGRAMS.keys())
 
 
 # ---------------------------------------------------------------------------
@@ -166,9 +167,10 @@ def _repeated_char_ratio(domain: str) -> float:
 # ---------------------------------------------------------------------------
 
 def _segment_domain(domain: str) -> list[str]:
-    """Split a domain into plausible English words using wordninja."""
+    """Split a domain into plausible English words using wordsegment."""
     alpha = "".join(ch for ch in domain if ch.isalpha())
-    return wordninja.split(alpha)
+    wordsegment.load()
+    return wordsegment.segment(alpha)
 
 
 def _word_count(segments: list[str], min_len: int = 3) -> int:

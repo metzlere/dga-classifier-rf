@@ -6,8 +6,10 @@ Emphasizes features that distinguish dictionary-concatenation DGAs
 """
 
 import math
+import os
 import string
 from collections import Counter
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -25,6 +27,19 @@ from src.config import PROJECT_ROOT, load_config
 # Letters that never appear together get a floor value.
 _ALPHABET = string.ascii_lowercase
 _BIGRAM_FREQS: dict[str, float] | None = None
+
+# wordsegment.load() re-reads and re-parses its ~600k-line data files on every
+# call (it does not short-circuit when already loaded). Calling it per domain
+# dominates feature extraction, so we guard it and load exactly once per process.
+_WORDSEGMENT_LOADED = False
+
+
+def _ensure_wordsegment_loaded() -> None:
+    """Load wordsegment's data files once per process."""
+    global _WORDSEGMENT_LOADED
+    if not _WORDSEGMENT_LOADED:
+        wordsegment.load()
+        _WORDSEGMENT_LOADED = True
 
 
 def _load_bigram_freqs() -> dict[str, float]:
@@ -79,7 +94,7 @@ def _load_dictionary(config: dict) -> set[str]:
         return words
 
     # Fallback: use wordsegment's internal word list
-    wordsegment.load()
+    _ensure_wordsegment_loaded()
     return set(wordsegment.UNIGRAMS.keys())
 
 
@@ -169,7 +184,7 @@ def _repeated_char_ratio(domain: str) -> float:
 def _segment_domain(domain: str) -> list[str]:
     """Split a domain into plausible English words using wordsegment."""
     alpha = "".join(ch for ch in domain if ch.isalpha())
-    wordsegment.load()
+    _ensure_wordsegment_loaded()
     return wordsegment.segment(alpha)
 
 
@@ -192,6 +207,27 @@ def _max_word_length(segments: list[str]) -> int:
     return max(len(w) for w in segments)
 
 
+def _word_frequency_stats(segments: list[str], min_len: int = 3) -> tuple[float, float]:
+    """
+    Mean and min log10 unigram frequency of the segmented words.
+
+    The key signal for two-word dictionary DGAs (suppobox, nymaim): these draw
+    both words uniformly from a fixed wordlist, so every token is a common
+    dictionary word. Benign two-word domains, by contrast, usually contain at
+    least one rare or brandable token (e.g. "mzl", "satoshi"), which drags the
+    minimum word frequency down. word_count / coverage can't see this because
+    both look like "two known words"; word frequency can.
+
+    Returns (mean_freq, min_freq). Unknown words score 0 (log10 of 1).
+    """
+    _ensure_wordsegment_loaded()
+    words = [w for w in segments if len(w) >= min_len]
+    if not words:
+        return 0.0, 0.0
+    freqs = [math.log10(wordsegment.UNIGRAMS.get(w, 1.0)) for w in words]
+    return float(np.mean(freqs)), float(min(freqs))
+
+
 def _dictionary_coverage(domain: str, segments: list[str], dictionary: set[str]) -> float:
     """
     Fraction of the domain's alpha characters covered by known dictionary words.
@@ -208,7 +244,15 @@ def _dictionary_coverage(domain: str, segments: list[str], dictionary: set[str])
 
 
 def _has_hyphen(domain: str) -> int:
-    """Whether the domain contains a hyphen (common in legit, rare in DGA)."""
+    """
+    Whether the domain contains a hyphen.
+
+    Note: hyphens are NOT a clean benign signal. nymaim in particular uses
+    hyphens in ~50% of its domains (e.g. "searched-cookie"), well above the
+    benign rate, so the model should treat this as ambiguous rather than
+    benign-leaning. The discrimination for those families comes from the
+    word-frequency features, not this bit.
+    """
     return int("-" in domain)
 
 
@@ -249,6 +293,9 @@ def extract_features(domains: pd.Series, config: dict | None = None) -> pd.DataF
     # Pre-compute word segmentation (most expensive step)
     segments_list = slds.apply(_segment_domain)
 
+    # Word-frequency stats reuse the segmentation; compute once and split.
+    word_freq_stats = segments_list.apply(lambda s: _word_frequency_stats(s, min_word_len))
+
     features = pd.DataFrame({
         # --- basic character stats ---
         "length": slds.str.len(),
@@ -272,9 +319,66 @@ def extract_features(domains: pd.Series, config: dict | None = None) -> pd.DataF
             _dictionary_coverage(sld, segs, dictionary)
             for sld, segs in zip(slds, segments_list)
         ],
+        # Common-word-only domains (suppobox/nymaim) score high here; benign
+        # two-word domains usually carry a rarer token that lowers min_word_freq.
+        "mean_word_freq": word_freq_stats.apply(lambda t: t[0]),
+        "min_word_freq": word_freq_stats.apply(lambda t: t[1]),
 
         # --- structural ---
         "subdomain_depth": domains.apply(_subdomain_depth),
     })
 
     return features
+
+
+def _extract_features_chunk(args: tuple) -> pd.DataFrame:
+    """Worker entry point: featurize one chunk of domains (preserves index)."""
+    chunk, config = args
+    return extract_features(chunk, config)
+
+
+def extract_features_parallel(
+    domains: pd.Series,
+    config: dict | None = None,
+    n_workers: int | None = None,
+) -> pd.DataFrame:
+    """
+    Same output as extract_features, but splits the work across processes.
+
+    Feature extraction is single-threaded per call and embarrassingly parallel
+    across domains, so for large inputs we chunk the Series and featurize the
+    chunks in a process pool. The result preserves the original row order and
+    index, so it's a drop-in replacement for extract_features.
+
+    Parameters
+    ----------
+    domains : pd.Series
+        Raw domain names.
+    config : dict, optional
+        Project configuration. Loaded from config.yaml if not provided.
+    n_workers : int, optional
+        Number of worker processes. Defaults to min(cpu_count, 8).
+
+    Returns
+    -------
+    pd.DataFrame
+        One row per domain, one column per feature.
+    """
+    if config is None:
+        config = load_config()
+
+    if n_workers is None:
+        n_workers = min(os.cpu_count() or 1, 8)
+
+    # For small inputs the process-pool overhead isn't worth it.
+    if n_workers <= 1 or len(domains) < 2000:
+        return extract_features(domains, config)
+
+    chunks = [c for c in np.array_split(domains, n_workers) if len(c) > 0]
+    with ProcessPoolExecutor(max_workers=n_workers) as executor:
+        results = list(executor.map(_extract_features_chunk,
+                                    [(chunk, config) for chunk in chunks]))
+
+    # concat without ignore_index keeps each chunk's original index, so the
+    # output aligns positionally with the input just like extract_features.
+    return pd.concat(results)

@@ -26,6 +26,10 @@ def main():
     parser.add_argument("--file", "-f", type=str, help="File with one domain per line.")
     parser.add_argument("--threshold", "-t", type=float, default=0.5,
                         help="Probability threshold for DGA label (default: 0.5).")
+    parser.add_argument("--neural", "-n", action="store_true",
+                        help="Use the char CNN+BiLSTM (src/neural.py) instead of the RF.")
+    parser.add_argument("--custom-model", action="store_true",
+                        help="With --neural, load your retrained model (neural.custom_model_path).")
     args = parser.parse_args()
 
     domains = list(args.domains)
@@ -37,11 +41,18 @@ def main():
         parser.error("Provide domains as arguments or via --file.")
 
     config = load_config()
-    model = load_model(config)
 
-    domain_series = pd.Series(domains)
-    features = extract_features(domain_series, config)
-    probas = model.predict_proba(features)[:, 1]
+    if args.neural:
+        from src import neural
+        if args.custom_model:
+            config["neural"]["model_path"] = config["neural"]["custom_model_path"]
+        model = neural.load_model(config)
+        probas = neural.predict_proba(model, domains, config)
+    else:
+        model = load_model(config)
+        features = extract_features(pd.Series(domains), config)
+        probas = model.predict_proba(features)[:, 1]
+
     labels = (probas >= args.threshold).astype(int)
 
     print(f"{'Domain':40s} {'Label':8s} {'DGA Prob':>8s}")

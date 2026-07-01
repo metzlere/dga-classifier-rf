@@ -34,3 +34,7 @@ models/
 # OS
 .DS_Store
 Thumbs.db
+
+# Your own labeled traffic for custom retraining (sensitive — never commit)
+data/custom/*
+!data/custom/README.md

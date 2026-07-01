@@ -12,6 +12,26 @@ features:
   # N-gram size for transition probability features
   ngram_size: 2
 
+neural:
+  # Char-level CNN+BiLSTM alternative to the random forest (src/neural.py).
+  # Needs torch. Much stronger on the dict-concat families (suppobox/nymaim/gozi).
+  max_len: 63
+  embedding_dim: 64
+  conv_filters: 192
+  kernel_sizes: [2, 3, 4, 5]
+  lstm_hidden: 128
+  dropout: 0.4
+  epochs: 10
+  batch_size: 512
+  learning_rate: 0.001
+  weight_decay: 0.00001
+  threshold: 0.5
+  random_state: 42
+  model_path: "models/char_dga.pt"
+  # Self-serve retrain (scripts/retrain_custom.py) writes here so it never
+  # clobbers the base model above.
+  custom_model_path: "models/char_dga_custom.pt"
+
 model:
   n_estimators: 500
   max_depth: 20

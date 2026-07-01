@@ -9,3 +9,6 @@ joblib>=1.3.0,<2.0.0
 jupyter>=1.0.0,<2.0.0
 wordsegment>=1.3.0,<2.0.0
 tqdm>=4.65.0,<5.0.0
+# Optional: only needed for the neural classifier (src/neural.py, scripts/train_neural.py)
+torch>=2.0.0
+

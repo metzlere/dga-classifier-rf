@@ -7,11 +7,13 @@ benign_domains.csv : domain
 dga_domains.csv    : domain, family
 """
 
+from pathlib import Path
+
 import pandas as pd
 from sklearn.model_selection import train_test_split
 
 from src.config import PROJECT_ROOT, load_config
-from src.features import extract_features
+from src.features import extract_features_parallel
 
 
 def load_raw_domains(config: dict | None = None) -> pd.DataFrame:
@@ -58,6 +60,32 @@ def load_raw_domains(config: dict | None = None) -> pd.DataFrame:
     return combined
 
 
+def read_domains(path: str | Path) -> pd.DataFrame:
+    """
+    Read a domain file for the custom (self-serve) pipeline.
+
+    Accepts either:
+      - a plain text file (.txt): one domain per line, no header.
+      - a CSV (.csv): must have a 'domain' column; may also carry 'label'
+        and/or 'family' columns (passed through untouched).
+
+    Returns
+    -------
+    pd.DataFrame
+        Always has a 'domain' column; keeps 'label'/'family' if present.
+    """
+    path = Path(path)
+    if path.suffix.lower() == ".csv":
+        df = pd.read_csv(path)
+        if "domain" not in df.columns:
+            df.rename(columns={df.columns[0]: "domain"}, inplace=True)
+    else:
+        df = pd.read_csv(path, header=None, names=["domain"])
+    df["domain"] = df["domain"].astype(str).str.strip().str.lower()
+    df = df[df["domain"].str.len() > 0].drop_duplicates(subset="domain")
+    return df.reset_index(drop=True)
+
+
 def prepare_dataset(config: dict | None = None) -> dict:
     """
     Load domains, extract features, and split into train/test sets.
@@ -77,7 +105,7 @@ def prepare_dataset(config: dict | None = None) -> dict:
 
     domains_df = load_raw_domains(config)
 
-    features = extract_features(domains_df["domain"], config)
+    features = extract_features_parallel(domains_df["domain"], config)
 
     X_train, X_test, y_train, y_test, _, meta_test = train_test_split(
         features,
